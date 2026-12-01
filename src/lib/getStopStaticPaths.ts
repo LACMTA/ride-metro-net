@@ -1,5 +1,5 @@
-import { openDb } from "gtfs";
-import { GTFSconfig } from "../integrations/import-gtfs";
+import { getGtfsDb } from "./gtfsConfig";
+import { buildForWebRouteCondition } from "./stopEligibility";
 
 /**
  * Shared `getStaticPaths` logic for stop pages (`/stops/[stopId]/*`).
@@ -12,7 +12,13 @@ import { GTFSconfig } from "../integrations/import-gtfs";
  * or for parent stations whose children have no stop_times yet (not yet in service).
  */
 export async function getStopStaticPaths() {
-  const db = openDb(GTFSconfig);
+  const db = getGtfsDb();
+
+  // Shared condition: routes from buildForWeb agencies with non-empty
+  // route_long_name. Used in both halves of the UNION so that the set of
+  // built stop pages stays 1-1 with the stops shown on the system map.
+  const routeCond = buildForWebRouteCondition("r");
+
   const allStops = (await db
     .prepare(
       `
@@ -22,7 +28,7 @@ export async function getStopStaticPaths() {
       JOIN trips t ON t.trip_id = st.trip_id
       JOIN routes r ON r.route_id = t.route_id
       WHERE (s.parent_station IS NULL OR s.parent_station = '')
-        AND r.route_long_name IS NOT NULL AND r.route_long_name != ''
+        AND ${routeCond.clause}
 
       UNION
 
@@ -32,10 +38,10 @@ export async function getStopStaticPaths() {
       JOIN trips t ON t.trip_id = st.trip_id
       JOIN routes r ON r.route_id = t.route_id
       WHERE s.parent_station IS NOT NULL AND s.parent_station != ''
-        AND r.route_long_name IS NOT NULL AND r.route_long_name != ''
+        AND ${routeCond.clause}
       `,
     )
-    .all()) as { stop_id: string }[];
+    .all(...routeCond.params, ...routeCond.params)) as { stop_id: string }[];
 
   return allStops.map((stop) => ({
     params: { stopId: stop.stop_id },

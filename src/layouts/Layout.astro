@@ -3,35 +3,62 @@ import AnalyticsBody from "../components/AnalyticsBody.astro";
 import AnalyticsHead from "../components/AnalyticsHead.astro";
 import Footer from "../components/Footer";
 import Header from "../components/Header";
+import SurveyModal from "../components/SurveyModal";
 import SystemWideAlert from "../components/SystemWideAlert";
 import "../styles/fonts.css";
 import "../styles/global.css";
 
-const { title } = Astro.props;
+const { title, screen = false, showSurveyModal = true } = Astro.props;
+const includeAnalytics = import.meta.env.PROD && !screen;
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" class={screen ? "overflow-hidden overscroll-none" : undefined}>
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width" />
-    {import.meta.env.PROD && <AnalyticsHead />}
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link
-      rel="preload"
-      href="/fonts/atkinson-hyperlegible-regular.woff2"
-      as="font"
-      type="font/woff2"
-      crossorigin
+    <meta
+      name="viewport"
+      content={screen
+        ? "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
+        : "width=device-width"}
     />
+    {includeAnalytics && <AnalyticsHead />}
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    {
+      /* Screen signs render in DIN Pro (`src/styles/din.css`) and every other
+         page in Atkinson Hyperlegible — preload whichever face the page will
+         actually render first. */
+      screen ? (
+        <link
+          rel="preload"
+          href="/fonts/DINPro.otf"
+          as="font"
+          type="font/otf"
+          crossorigin
+        />
+      ) : (
+        <link
+          rel="preload"
+          href="/fonts/atkinson-hyperlegible-regular.woff2"
+          as="font"
+          type="font/woff2"
+          crossorigin
+        />
+      )
+    }
     <meta name="generator" content={Astro.generator} />
     <title>{title}</title>
   </head>
-  <body class="font-sans">
-    {import.meta.env.PROD && <AnalyticsBody />}
-    <Header />
-    <SystemWideAlert client:load />
+  <body
+    class={screen
+      ? "h-dvh overflow-hidden overscroll-none touch-none select-none bg-black text-white font-sans"
+      : "font-sans"}
+  >
+    {includeAnalytics && <AnalyticsBody />}
+    {!screen && <Header />}
+    {!screen && <SystemWideAlert client:load />}
+    {!screen && showSurveyModal && <SurveyModal client:load />}
     <slot />
-    <Footer />
+    {!screen && <Footer />}
   </body>
 </html>
