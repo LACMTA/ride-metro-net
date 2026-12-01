@@ -67,9 +67,11 @@ export type DisplayOrderEntry = DisplayOrderComponent;
 
 /**
  * Pixel dimensions of the physical screen a sign targets (e.g. 1920×1080).
- * The sign page renders a fixed-size board of exactly these dimensions and
- * paginates any content that would overflow it. See `src/lib/screenLayout.ts`
- * for the shared row-height constants and page-packing math.
+ * The live board fills the browser window and re-splits its pages to the
+ * measured height; these dimensions size the sign page's initial
+ * server-rendered page split and the admin editor's rows-per-page estimate.
+ * See `src/lib/screenLayout.ts` for the shared row-height constants and
+ * page-packing math.
  */
 export interface ScreenDimensions {
   /** Target screen width in px (e.g. 1920). */
@@ -116,7 +118,8 @@ export interface ScreenSignConfig {
    * omitted. Pairs that no longer serve the sign's stops are kept and
    * silently skipped at render time. When the resolved list overflows the
    * height available on the target `dimensions`, it is split into pages that
-   * rotate automatically.
+   * rotate automatically — the sign page then re-splits those pages
+   * client-side to fit the display's actual window.
    */
   displayOrder: DisplayOrderEntry[];
 

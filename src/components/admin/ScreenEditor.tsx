@@ -1377,11 +1377,13 @@ export default function ScreenEditor() {
               Screen dimensions &amp; pagination
             </h2>
             <p className="text-secondary-text mb-3 text-sm">
-              The sign page renders a fixed-size board of exactly these pixel
-              dimensions (default 1920×1080), scaled down to fit smaller browser
-              windows for previewing. When the display order overflows the space
-              left after the fixed components, it splits into pages that rotate
-              on the interval, with progress dots at the bottom of the board.
+              Signs always fill their display&apos;s browser window edge-to-edge
+              (no scaling), and the live page re-splits its pages to fit the
+              window&apos;s measured height. These target dimensions (default
+              1920×1080) size the initial server-rendered page split and the
+              estimate below. When the display order overflows the space left
+              after the fixed components, it splits into pages that rotate on
+              the interval, with progress dots at the bottom of the board.
             </p>
             <div className="flex flex-wrap items-center gap-3">
               <label
@@ -1438,7 +1440,8 @@ export default function ScreenEditor() {
                     ? `≈ ${paginationEstimate.rowsPerPage} route rows per page → ${paginationEstimate.pageCount} ${paginationEstimate.pageCount === 1 ? "page" : "pages"} at ${draft.dimensions.width}×${draft.dimensions.height}.`
                     : "No route rows fit — increase the height or trim the fixed components."}{" "}
                 Estimate only — an entry without a direction can expand into
-                multiple rows on the built page.
+                multiple rows, and the live page re-splits its pages to fit the
+                display&apos;s actual window.
               </p>
             )}
           </section>
