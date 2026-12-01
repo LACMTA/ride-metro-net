@@ -12,10 +12,15 @@ const includeAnalytics = import.meta.env.PROD && !screen;
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" class={screen ? "overflow-hidden overscroll-none" : undefined}>
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width" />
+    <meta
+      name="viewport"
+      content={screen
+        ? "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
+        : "width=device-width"}
+    />
     {includeAnalytics && <AnalyticsHead />}
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     {
@@ -45,7 +50,7 @@ const includeAnalytics = import.meta.env.PROD && !screen;
   </head>
   <body
     class={screen
-      ? "bg-black text-white font-sans"
+      ? "h-dvh overflow-hidden overscroll-none touch-none select-none bg-black text-white font-sans"
       : fullHeight
         ? "font-sans flex flex-col h-dvh overflow-hidden"
         : "font-sans"}

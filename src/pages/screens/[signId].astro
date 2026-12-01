@@ -37,18 +37,23 @@ import "../../styles/din.css";
  * `src/data/screenSigns.json` and prerendered at build time; real-time
  * predictions are polled client-side.
  *
- * The board renders at exactly the sign's configured pixel `dimensions`
- * (default 1920×1080): optional `fixedComponents` stay visible in a zone at
- * the top, and the required `displayOrder` list paginates in the remaining
- * height when it overflows. Pages rotate on a fixed interval with progress
- * dots at the bottom of the board — the active dot's ring fills over the
- * interval to show how long until the next page displays. Page boundaries
- * are computed at build time from the fixed row heights in
- * `src/lib/screenLayout.ts`. The sign displays exactly what its
- * `displayOrder` lists: `route-stop` components render the card(s) for one
- * exact (route, stop) pair so duplicates between nearby stops serving the
- * same route can be excluded intentionally; routes not listed are never
- * displayed.
+ * The board fills the browser window exactly — full horizontal and
+ * vertical bleed at any size or aspect, no scaling, rows at their fixed
+ * design pixel heights (`src/lib/screenLayout.ts`). Because the window
+ * height generally differs from the spec's, the client script re-splits
+ * pages at runtime from the *measured* available height, moving rows
+ * between pages so every page fits; the server first renders an initial
+ * split packed for the configured `dimensions` (default 1920×1080),
+ * which is what shows pre-JS or if JS fails. Pages rotate on a fixed
+ * interval with progress dots at the bottom of the board — the active
+ * dot's ring fills over the interval to show how long until the next
+ * page displays. Optional `fixedComponents` stay visible in a zone at
+ * the top and never paginate. Sign pages are locked down as
+ * non-interactive displays: no scrollbars, no touch/pointer input. The
+ * sign displays exactly what its `displayOrder` lists: `route-stop`
+ * components render the card(s) for one exact (route, stop) pair so
+ * duplicates between nearby stops serving the same route can be
+ * excluded intentionally; routes not listed are never displayed.
  */
 
 export async function getStaticPaths() {
@@ -241,10 +246,12 @@ const paginatedItems = resolveRenderItems(
 );
 
 // ---------------------------------------------------------------------------
-// Pack the paginated items into pages that fit the height left after the
-// fixed zone and the always-reserved dots bar, using the shared row-height
-// constants. All pages are rendered (inactive ones display:none) so their
-// prediction islands keep updating; the client script rotates them.
+// Pack the paginated items into an initial page split for the configured
+// dimensions — what renders pre-JS (and the same math the admin editor
+// estimates from). The client script re-packs pages against the *measured*
+// window height on load/resize, so this split doesn't need to match the
+// display exactly. All pages render (inactive ones display:none) so their
+// prediction islands keep updating.
 // ---------------------------------------------------------------------------
 const fixedHeight = fixedItems.reduce(
   (sum, item) => sum + measureScreenRenderItem(item).height,
@@ -260,57 +267,57 @@ const pageCount = pages.length;
 ---
 
 <DataInjector data={uniquePredictionStopIds} id="screen-stop-ids" />
-<DataInjector
-  data={{
-    width: dimensions.width,
-    height: dimensions.height,
-    pageCount,
-    intervalMs,
-  }}
-  id="screen-layout"
-/>
+<DataInjector data={{ intervalMs }} id="screen-layout" />
 <script>
   import { getData } from "../../lib/getData";
   import watchPredictions from "../../lib/watchPredictions";
+  import {
+    packIntoPages,
+    SCREEN_ROW_HEIGHTS,
+    type ScreenItemMeasure,
+  } from "../../lib/screenLayout";
 
   const stopIds = getData("screen-stop-ids") as string[];
   watchPredictions(stopIds);
 
   const layout = getData("screen-layout") as {
-    width: number;
-    height: number;
-    pageCount: number;
     intervalMs: number;
   };
 
-  // Fit the fixed-size board to the browser window. Kiosks run at the
-  // board's native resolution (scale 1); smaller preview windows scale
-  // down so the whole board stays visible.
-  const board = document.getElementById("screen-board");
-  const viewport = document.getElementById("screen-viewport");
-  if (board && viewport) {
-    const fitBoard = () => {
-      const scale = Math.min(
-        1,
-        viewport.clientWidth / layout.width,
-        viewport.clientHeight / layout.height,
-      );
-      board.style.transformOrigin = "center center";
-      board.style.transform = `scale(${scale})`;
-    };
-    fitBoard();
-    window.addEventListener("resize", fitBoard);
-  }
+  // Signs are non-interactive displays. `pointer-events: none` on the
+  // viewport (below) and `touch-action: none` from the layout already kill
+  // taps, drags, and pan/pinch gestures; these document-level listeners
+  // cover the events that bypass them — context menus (right-click /
+  // long-press), text selection, drag-and-drop, and ctrl+wheel /
+  // ctrl +/-/0 browser zoom.
+  document.addEventListener("contextmenu", (e) => e.preventDefault());
+  document.addEventListener("selectstart", (e) => e.preventDefault());
+  document.addEventListener("dragstart", (e) => e.preventDefault());
+  document.addEventListener(
+    "wheel",
+    (e) => {
+      if (e.ctrlKey) e.preventDefault();
+    },
+    { passive: false },
+  );
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && ["+", "-", "=", "0"].includes(e.key)) e.preventDefault();
+  });
 
-  // Rotate pages on a fixed interval when the sign overflows a single page,
-  // with progress dots at the bottom of the board: the active dot's ring
-  // fills over the interval (regenerating the dots restarts the CSS
-  // animation). Inactive pages stay in the DOM (display: none) so their
-  // prediction islands keep updating while hidden.
-  if (layout.pageCount > 1) {
-    const pageEls =
-      document.querySelectorAll<HTMLElement>("[data-screen-page]");
-    const dotsNav = document.querySelector<HTMLElement>("[data-screen-dots]");
+  // Responsive pagination: the board fills the browser window exactly (no
+  // scaling — rows keep their design pixel heights), so pages must be split
+  // against the *measured* available height, not the spec: rows move
+  // between pages whenever the window is shorter or taller than the sign's
+  // `dimensions`. The server first renders an initial split packed for
+  // those configured dimensions (what shows pre-JS and the basis for the
+  // admin editor's rows-per-page estimate); this repacks to the real window
+  // on load and on resize (debounced). Re-parenting row elements between
+  // page sections is safe for the hydrated prediction islands — they
+  // travel with their DOM subtree and keep updating.
+  const pagesArea = document.querySelector<HTMLElement>("[data-screen-pages]");
+  const dotsNav = document.querySelector<HTMLElement>("[data-screen-dots]");
+
+  if (pagesArea) {
     const RING_RADIUS = 11;
     const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
@@ -328,35 +335,96 @@ const pageCount = pages.length;
       <span class="h-2.5 w-2.5 rounded-full bg-white"></span>
     </span>`;
 
+    // Row heights are the shared constants from `screenLayout.ts` (applied
+    // as inline styles by `ScreenItem.astro`), keyed off each row's
+    // `data-screen-item` tag — no per-item DOM measuring needed.
+    const measureRow = (row: HTMLElement): ScreenItemMeasure =>
+      row.dataset.screenItem === "header"
+        ? { height: SCREEN_ROW_HEIGHTS.header, isHeader: true }
+        : { height: SCREEN_ROW_HEIGHTS.route, isHeader: false };
+
+    let pageCount = 0;
     let current = 0;
+    let rotateTimer: number | undefined;
+
+    // Re-split the rows into pages that fit the pages area's current
+    // height, rebuilding its page sections. Keeps the current page when it
+    // still exists; otherwise restarts at page 0.
+    const repack = (): void => {
+      const rows = Array.from(
+        pagesArea.querySelectorAll<HTMLElement>("[data-screen-item]"),
+      );
+      if (rows.length === 0) return;
+      const pages = packIntoPages(rows, pagesArea.clientHeight, measureRow);
+      pagesArea.replaceChildren();
+      pages.forEach((pageRows, pageIndex) => {
+        const section = document.createElement("section");
+        section.dataset.screenPage = String(pageIndex);
+        section.className = "h-full";
+        if (pageIndex > 0) section.classList.add("hidden");
+        pageRows.forEach((row) => section.appendChild(row));
+        pagesArea.appendChild(section);
+      });
+      pageCount = pages.length;
+      if (current > pageCount - 1) current = 0;
+    };
+
+    // Rotate pages on a fixed interval with progress dots at the bottom of
+    // the board: the active dot's ring fills over the interval (regenerating
+    // the dots restarts the CSS animation). Inactive pages stay in the DOM
+    // (display: none) so their prediction islands keep updating while
+    // hidden.
     const show = (index: number): void => {
+      const pageEls =
+        pagesArea.querySelectorAll<HTMLElement>("[data-screen-page]");
       pageEls.forEach((page, i) =>
         page.classList.toggle("hidden", i !== index),
       );
-      if (dotsNav) {
+      if (dotsNav && pageCount > 1) {
         dotsNav.innerHTML = Array.from(pageEls, (_, i) =>
           i === index ? activeDot : inactiveDot,
         ).join("");
       }
     };
 
-    show(0);
-    window.setInterval(() => {
-      current = (current + 1) % layout.pageCount;
+    const startRotation = (): void => {
+      window.clearInterval(rotateTimer);
+      if (pageCount > 1) {
+        rotateTimer = window.setInterval(() => {
+          current = (current + 1) % pageCount;
+          show(current);
+        }, layout.intervalMs);
+      } else if (dotsNav) {
+        dotsNav.innerHTML = "";
+      }
+    };
+
+    const applyLayout = (): void => {
+      repack();
       show(current);
-    }, layout.intervalMs);
+      startRotation();
+    };
+
+    applyLayout();
+
+    // Re-split when the window (or its browser chrome) changes size —
+    // debounced since resize fires continuously during a drag.
+    let resizeTimer: number | undefined;
+    window.addEventListener("resize", () => {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(applyLayout, 150);
+    });
   }
 </script>
 
 <Layout screen={true} title={`Metro Screen Display — ${signId}`}>
   <div
     id="screen-viewport"
-    class="flex min-h-dvh items-center justify-center overflow-hidden"
+    class="pointer-events-none h-dvh w-full overflow-hidden"
   >
     <div
       id="screen-board"
-      class="flex flex-col overflow-hidden bg-black"
-      style={`width: ${dimensions.width}px; height: ${dimensions.height}px`}
+      class="flex h-full w-full flex-col overflow-hidden bg-black"
     >
       {
         fixedItems.length > 0 && (
@@ -367,7 +435,7 @@ const pageCount = pages.length;
           </div>
         )
       }
-      <div class="min-h-0 flex-1">
+      <div data-screen-pages class="min-h-0 flex-1">
         {
           pageCount === 0 ? (
             <p>No routes configured for this sign.</p>

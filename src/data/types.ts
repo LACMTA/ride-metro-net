@@ -122,9 +122,12 @@ export interface ScreenSignConfig {
 
   /**
    * Optional. Pixel dimensions of the physical screen the sign targets
-   * (e.g. `{ "width": 1920, "height": 1080 }`). The sign page renders a
-   * fixed-size board of exactly these dimensions, scaled down only to fit
-   * smaller browser windows for previewing. Defaults to 1920×1080.
+   * (e.g. `{ "width": 1920, "height": 1080 }`). The board itself always
+   * fills the browser window; these dimensions size the initial
+   * server-rendered page split (what shows pre-JS or if JS fails) and
+   * the admin editor's rows-per-page estimate — the client script
+   * re-splits pages from the measured window height. Defaults to
+   * 1920×1080.
    */
   dimensions?: ScreenDimensions;
 
