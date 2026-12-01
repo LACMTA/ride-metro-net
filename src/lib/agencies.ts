@@ -22,15 +22,14 @@ export interface AgencyConfig {
      */
     showInAlertsIndex?: boolean;
     /**
-     * When `true`, line pages (`/lines/[routeId]/*`) are built for this agency
+     * When `true`, this agency's data powers the public website — line pages
+     * (`/lines/[routeId]/*`), stop pages (`/stops/[stopId]/*`), the system
+     * map, search, and web-only display features such as the sitewide
+     * system-wide alert banner. Feeds may still be used by other experiences
+     * (e.g. screen displays) when this is `false`.
      * @default false
      */
-    buildLinePages?: boolean;
-    /**
-     * When `true`, stop pages (`/stops/[stopId]/*`) are built for this agency
-     * @default false
-     */
-    buildStopPages?: boolean;
+    buildForWeb?: boolean;
     /** Brand color (hex) for the agency, used on screen displays. */
     color?: string;
     /**
@@ -61,11 +60,11 @@ if (!API_KEY) throw new Error("Swiftly API_KEY not defined!");
  * given flag set to `true`.
  *
  * Used to restrict queries to the agencies that should appear on a particular
- * page or feature (e.g. `showInAlertsIndex` for `/alerts`,
- * `buildLinePages` for line pages, `buildStopPages` for stop pages).
+ * page or feature (e.g. `showInAlertsIndex` for `/alerts`, `buildForWeb`
+ * for line/stop pages, the system map, and web display features).
  */
 export function getAgencyIdsByFlag(
-  flag: "showInAlertsIndex" | "buildLinePages" | "buildStopPages",
+  flag: "showInAlertsIndex" | "buildForWeb",
 ): string[] {
   return agencyConfigs.flatMap((cfg) =>
     cfg.agencySettings.filter((s) => s[flag]).map((s) => s.agencyId),
@@ -91,8 +90,7 @@ export const agencyConfigs: AgencyConfig[] = [
       {
         agencyId: "LACMTA_Rail",
         showInAlertsIndex: true,
-        buildLinePages: true,
-        buildStopPages: true,
+        buildForWeb: true,
         color: "#121212",
         lineColor: "e16710",
         logoFile: "metro.svg",
@@ -127,8 +125,7 @@ export const agencyConfigs: AgencyConfig[] = [
       {
         agencyId: "LACMTA",
         showInAlertsIndex: true,
-        buildLinePages: true,
-        buildStopPages: true,
+        buildForWeb: true,
         color: "#121212",
         lineColor: "e16710",
         logoFile: "metro.svg",

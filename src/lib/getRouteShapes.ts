@@ -1,7 +1,10 @@
 import { getGtfsDb } from "./gtfsConfig";
 import { getLineMapTripList } from "./getLineMapTrips";
 import { getAgencyIdsByFlag } from "./agencies";
-import { resolveRouteShortName, isBuswayRoute } from "./routeShortNameOverrides";
+import {
+  resolveRouteShortName,
+  isBuswayRoute,
+} from "./routeShortNameOverrides";
 import type Database from "better-sqlite3";
 
 // ---------------------------------------------------------------------------
@@ -515,7 +518,7 @@ export default function getRouteShapes(
   // filtered out in JS.
   // -----------------------------------------------------------------------
   // Compute agency IDs once and reuse for both connection queries.
-  const agencyIdsJson = JSON.stringify(getAgencyIdsByFlag("buildLinePages"));
+  const agencyIdsJson = JSON.stringify(getAgencyIdsByFlag("buildForWeb"));
 
   const connectionsByParent = buildConnectionsMap(
     getConnectionsQuery(),

@@ -3,21 +3,57 @@ export const prerender = true;
 
 import getStopWithRoutes from "../../lib/getStopWithRoutes";
 import type { StopRoute } from "../../lib/getStopWithRoutes";
-import { getAgencySettings } from "../../lib/agencies";
+import type {
+  DisplayOrderEntry,
+  ScreenHeaderComponent,
+  ScreenRouteStopComponent,
+} from "../../data/types";
 import { getScreenSignEntries, getScreenSign } from "../../lib/getScreenSigns";
+import {
+  measureScreenRenderItem,
+  matchesHeadsignFilter,
+  packIntoPages,
+  paginatedAreaHeight,
+  resolvePaginationIntervalMs,
+  resolveScreenDimensions,
+  SCREEN_ROW_HEIGHTS,
+  type ScreenRenderItem,
+} from "../../lib/screenLayout";
+import { resolveSplitLineBadgeName } from "../../lib/splitLines";
+import {
+  getPairRawHeadsigns,
+  pairHeadsignsKey,
+  type PairHeadsigns,
+} from "../../lib/getPairHeadsigns";
 import DataInjector from "../../components/DataInjector.astro";
-import RoutePrediction from "../../components/ScreenPredictions";
+import ScreenItem from "../../components/ScreenItem.astro";
 import Layout from "../../layouts/Layout.astro";
-import RouteBadge from "../../components/RouteBadge";
+import "../../styles/din.css";
 
 /**
  * /screens/[signId].astro
  *
- * Config-driven arrival board. Each sign is defined in `src/data/screenSigns.json`
- * and pre-rendered at build time. Real-time predictions are polled client-side.
+ * Config-driven arrival board for a physical screen. Each sign is defined in
+ * `src/data/screenSigns.json` and prerendered at build time; real-time
+ * predictions are polled client-side.
  *
- * The display behavior matches the query-parameter-based `/screens/` page:
- * all routes from all configured stop IDs are merged into a single flat list.
+ * The board fills the browser window exactly — full horizontal and
+ * vertical bleed at any size or aspect, no scaling, rows at their fixed
+ * design pixel heights (`src/lib/screenLayout.ts`). Because the window
+ * height generally differs from the spec's, the client script re-splits
+ * pages at runtime from the *measured* available height, moving rows
+ * between pages so every page fits; the server first renders an initial
+ * split packed for the configured `dimensions` (default 1920×1080),
+ * which is what shows pre-JS or if JS fails. Pages rotate on a fixed
+ * interval with progress dots at the bottom of the board — the active
+ * dot's ring fills over the interval to show how long until the next
+ * page displays. Optional `fixedComponents` stay visible in a zone at
+ * the top and never paginate. Sign pages are locked down as
+ * non-interactive displays: no scrollbars, no touch/pointer input. The
+ * sign displays exactly what its `displayOrder` lists: `route-stop`
+ * components render the card(s) for one exact (route, stop) pair so
+ * duplicates between nearby stops serving the same route can be
+ * excluded intentionally; routes not listed are never displayed.
  */
 
 export async function getStaticPaths() {
@@ -33,18 +69,35 @@ if (!signConfig) {
   throw new Error(`No screen sign config found for signId: ${signId}`);
 }
 
+if (!Array.isArray(signConfig.displayOrder)) {
+  throw new Error(
+    `Screen sign config for "${signId}" is missing its required "displayOrder" array.`,
+  );
+}
+
+// Target screen geometry and page-flip timing (defaults applied when the
+// config omits them — see src/lib/screenLayout.ts).
+const dimensions = resolveScreenDimensions(signConfig);
+const intervalMs = resolvePaginationIntervalMs(signConfig);
+
 // ---------------------------------------------------------------------------
-// Fetch data for each stop and merge all routes into a single array.
-// Collect all stop IDs (including child/platform IDs) for predictions polling.
+// Fetch data for each stop and group the merged route cards by
+// "routeId:stopId" pair. Collect all stop IDs (including child/platform IDs)
+// for predictions polling.
 // ---------------------------------------------------------------------------
-const allRoutes: StopRoute[] = [];
+const routesByPair = new Map<string, StopRoute[]>();
 const notFoundStopIds: string[] = [];
 const allPredictionStopIds: string[] = [];
 
 for (const stopId of signConfig.stopIds) {
   try {
     const stop = await getStopWithRoutes(stopId);
-    allRoutes.push(...stop.routes);
+    for (const route of stop.routes) {
+      const pairKey = `${route.routeId}:${stopId}`;
+      const pairCards = routesByPair.get(pairKey);
+      if (pairCards) pairCards.push(route);
+      else routesByPair.set(pairKey, [route]);
+    }
     allPredictionStopIds.push(stop.stopId, ...stop.childStopIds);
   } catch {
     notFoundStopIds.push(stopId);
@@ -58,98 +111,388 @@ console.warn(
 const uniquePredictionStopIds = [...new Set(allPredictionStopIds)];
 
 // ---------------------------------------------------------------------------
-// If the sign config specifies a `routeOrder`, sort the merged routes to
-// match that order. Unlisted routes keep their original relative order at the
-// end. JavaScript's Array.sort is stable (ES2019+), so unlisted routes are
-// preserved in insertion order.
+// Resolve both component lists into render items: each `route-stop` entry
+// renders only the card(s) for that one exact (route, stop) pair — a route
+// can still appear in multiple directions at its stop — and header entries
+// render between the rows. Routes not listed are never displayed; unknown
+// entries (including leftover route-ID strings from the old shorthand) are
+// skipped with a warning so a bad hand edit can't break the build.
 // ---------------------------------------------------------------------------
-if (signConfig.routeOrder?.length) {
-  const orderMap = new Map(
-    signConfig.routeOrder.map((routeId, index) => [routeId, index]),
-  );
-  allRoutes.sort(
-    (a, b) =>
-      (orderMap.get(a.routeId) ?? Infinity) -
-      (orderMap.get(b.routeId) ?? Infinity),
+function isHeaderComponent(entry: unknown): entry is ScreenHeaderComponent {
+  return (
+    typeof entry === "object" &&
+    entry !== null &&
+    (entry as ScreenHeaderComponent).component === "header" &&
+    typeof (entry as ScreenHeaderComponent).text === "string"
   );
 }
+
+function isRouteStopComponent(
+  entry: unknown,
+): entry is ScreenRouteStopComponent {
+  return (
+    typeof entry === "object" &&
+    entry !== null &&
+    (entry as ScreenRouteStopComponent).component === "route-stop" &&
+    typeof (entry as ScreenRouteStopComponent).routeId === "string" &&
+    typeof (entry as ScreenRouteStopComponent).stopId === "string" &&
+    ((entry as ScreenRouteStopComponent).headsignFilter === undefined ||
+      typeof (entry as ScreenRouteStopComponent).headsignFilter === "string")
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Split-line support: route-stop entries with a `headsignFilter` render only
+// the arrivals — and headsign text — whose raw GTFS stop_headsign contains
+// the filter, so split-line routes (two lines under one route ID, e.g.
+// "10/48") can be split into one row per sub-line, each badging as just its
+// sub-line. The same substring concept as the line map's
+// `stopHeadsignFilter`. Only pairs that actually use a filter are queried.
+// ---------------------------------------------------------------------------
+const filteredPairs: { routeId: string; stopId: string }[] = [];
+const seenFilteredPairs = new Set<string>();
+for (const entry of [
+  ...(signConfig.fixedComponents ?? []),
+  ...signConfig.displayOrder,
+]) {
+  if (!isRouteStopComponent(entry) || entry.headsignFilter === undefined) {
+    continue;
+  }
+  const key = pairHeadsignsKey(entry.routeId, entry.stopId);
+  if (seenFilteredPairs.has(key)) continue;
+  seenFilteredPairs.add(key);
+  filteredPairs.push({ routeId: entry.routeId, stopId: entry.stopId });
+}
+const pairHeadsigns: PairHeadsigns = getPairRawHeadsigns(filteredPairs);
+
+function resolveRenderItems(
+  entries: DisplayOrderEntry[],
+  label: string,
+): ScreenRenderItem[] {
+  const items: ScreenRenderItem[] = [];
+  for (const [index, entry] of entries.entries()) {
+    if (isRouteStopComponent(entry)) {
+      const pairCards =
+        routesByPair.get(`${entry.routeId}:${entry.stopId}`) ?? [];
+      const cards =
+        entry.directionId === undefined
+          ? pairCards
+          : pairCards.filter(
+              (route) => route.directionId === entry.directionId,
+            );
+      if (cards.length === 0) {
+        console.warn(
+          `Skipping route-stop ${label} entry ${JSON.stringify(entry)} at index ${index} for screen ${signId}: no matching card.`,
+        );
+      }
+      const headsignFilter = entry.headsignFilter?.trim() ?? "";
+      const pairRows = headsignFilter
+        ? (pairHeadsigns.get(pairHeadsignsKey(entry.routeId, entry.stopId)) ??
+          [])
+        : [];
+      for (const route of cards) {
+        // Unfiltered rows render the card as-is, with its full headsign list.
+        if (headsignFilter === "") {
+          items.push({ type: "route", route });
+          continue;
+        }
+        // Split-line rows show only the processed texts of the raw headsigns
+        // matching the filter for this card's direction — and badge as just
+        // the sub-line when every matched headsign carries the same prefix.
+        const matchedRows = pairRows.filter(
+          (row) =>
+            row.directionId === route.directionId &&
+            matchesHeadsignFilter(headsignFilter, row.rawHeadsign),
+        );
+        const displayHeadsigns = [
+          ...new Set(matchedRows.map((row) => row.headsign)),
+        ];
+        if (displayHeadsigns.length === 0) {
+          console.warn(
+            `Skipping route-stop ${label} entry ${JSON.stringify(entry)} at index ${index} for screen ${signId}: headsignFilter "${headsignFilter}" matches no headsigns for route ${entry.routeId} at stop ${entry.stopId} (direction ${route.directionId}).`,
+          );
+          continue;
+        }
+        const badgeName = resolveSplitLineBadgeName(
+          route.routeShortName,
+          matchedRows.map((row) => row.rawHeadsign),
+        );
+        items.push({
+          type: "route",
+          route,
+          headsignFilter,
+          displayHeadsigns,
+          ...(badgeName && { badgeName }),
+        });
+      }
+    } else if (isHeaderComponent(entry)) {
+      items.push({ type: "header", text: entry.text });
+    } else {
+      console.warn(
+        `Skipping unknown ${label} entry ${JSON.stringify(entry)} at index ${index} for screen ${signId}.`,
+      );
+    }
+  }
+  return items;
+}
+
+const fixedItems = resolveRenderItems(
+  signConfig.fixedComponents ?? [],
+  "fixedComponents",
+);
+const paginatedItems = resolveRenderItems(
+  signConfig.displayOrder,
+  "displayOrder",
+);
+
+// ---------------------------------------------------------------------------
+// Pack the paginated items into an initial page split for the configured
+// dimensions — what renders pre-JS (and the same math the admin editor
+// estimates from). The client script re-packs pages against the *measured*
+// window height on load/resize, so this split doesn't need to match the
+// display exactly. All pages render (inactive ones display:none) so their
+// prediction islands keep updating.
+// ---------------------------------------------------------------------------
+const fixedHeight = fixedItems.reduce(
+  (sum, item) => sum + measureScreenRenderItem(item).height,
+  0,
+);
+const availableHeight = paginatedAreaHeight(dimensions, fixedHeight);
+const pages = packIntoPages(
+  paginatedItems,
+  availableHeight,
+  measureScreenRenderItem,
+);
+const pageCount = pages.length;
 ---
 
 <DataInjector data={uniquePredictionStopIds} id="screen-stop-ids" />
-<DataInjector data={allRoutes} id="screen-all-routes" />
+<DataInjector data={{ intervalMs }} id="screen-layout" />
 <script>
   import { getData } from "../../lib/getData";
   import watchPredictions from "../../lib/watchPredictions";
+  import {
+    packIntoPages,
+    SCREEN_ROW_HEIGHTS,
+    type ScreenItemMeasure,
+  } from "../../lib/screenLayout";
 
   const stopIds = getData("screen-stop-ids") as string[];
-  const allRoutes = getData("screen-all-routes");
-  console.log("Prebuilt route data:", allRoutes);
   watchPredictions(stopIds);
+
+  const layout = getData("screen-layout") as {
+    intervalMs: number;
+  };
+
+  // Signs are non-interactive displays. `pointer-events: none` on the
+  // viewport (below) and `touch-action: none` from the layout already kill
+  // taps, drags, and pan/pinch gestures; these document-level listeners
+  // cover the events that bypass them — context menus (right-click /
+  // long-press), text selection, drag-and-drop, and ctrl+wheel /
+  // ctrl +/-/0 browser zoom.
+  document.addEventListener("contextmenu", (e) => e.preventDefault());
+  document.addEventListener("selectstart", (e) => e.preventDefault());
+  document.addEventListener("dragstart", (e) => e.preventDefault());
+  document.addEventListener(
+    "wheel",
+    (e) => {
+      if (e.ctrlKey) e.preventDefault();
+    },
+    { passive: false },
+  );
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && ["+", "-", "=", "0"].includes(e.key)) e.preventDefault();
+  });
+
+  // Responsive pagination: the board fills the browser window exactly (no
+  // scaling — rows keep their design pixel heights), so pages must be split
+  // against the *measured* available height, not the spec: rows move
+  // between pages whenever the window is shorter or taller than the sign's
+  // `dimensions`. The server first renders an initial split packed for
+  // those configured dimensions (what shows pre-JS and the basis for the
+  // admin editor's rows-per-page estimate); this repacks to the real window
+  // on load and on resize (debounced). Re-parenting row elements between
+  // page sections is safe for the hydrated prediction islands — they
+  // travel with their DOM subtree and keep updating.
+  const pagesArea = document.querySelector<HTMLElement>("[data-screen-pages]");
+  const dotsNav = document.querySelector<HTMLElement>("[data-screen-dots]");
+
+  if (pagesArea) {
+    const RING_RADIUS = 11;
+    const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+    // Both dot variants must reserve the same 24×24 footprint (the ring's
+    // size), or the centered dots row shifts as the active dot moves
+    // between positions. The ring SVG is absolutely positioned, so only
+    // the wrapper's size affects layout.
+    const inactiveDot = `<span class="relative flex h-6 w-6 items-center justify-center">
+      <span class="h-2.5 w-2.5 rounded-full bg-white/40"></span>
+    </span>`;
+    const activeDot = `<span class="relative flex h-6 w-6 items-center justify-center">
+      <svg class="absolute inset-0 h-6 w-6 -rotate-90" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="${RING_RADIUS}" fill="none" stroke="white" stroke-width="2" stroke-dasharray="${RING_CIRCUMFERENCE}" style="--screen-ring-circumference: ${RING_CIRCUMFERENCE}; animation: screen-page-progress ${layout.intervalMs}ms linear forwards"></circle>
+      </svg>
+      <span class="h-2.5 w-2.5 rounded-full bg-white"></span>
+    </span>`;
+
+    // Row heights are the shared constants from `screenLayout.ts` (applied
+    // as inline styles by `ScreenItem.astro`), keyed off each row's
+    // `data-screen-item` tag — no per-item DOM measuring needed.
+    const measureRow = (row: HTMLElement): ScreenItemMeasure =>
+      row.dataset.screenItem === "header"
+        ? { height: SCREEN_ROW_HEIGHTS.header, isHeader: true }
+        : { height: SCREEN_ROW_HEIGHTS.route, isHeader: false };
+
+    let pageCount = 0;
+    let current = 0;
+    let rotateTimer: number | undefined;
+
+    // Re-split the rows into pages that fit the pages area's current
+    // height, rebuilding its page sections. Keeps the current page when it
+    // still exists; otherwise restarts at page 0.
+    const repack = (): void => {
+      const rows = Array.from(
+        pagesArea.querySelectorAll<HTMLElement>("[data-screen-item]"),
+      );
+      if (rows.length === 0) return;
+      const pages = packIntoPages(rows, pagesArea.clientHeight, measureRow);
+      pagesArea.replaceChildren();
+      pages.forEach((pageRows, pageIndex) => {
+        const section = document.createElement("section");
+        section.dataset.screenPage = String(pageIndex);
+        section.className = "h-full";
+        if (pageIndex > 0) section.classList.add("hidden");
+        pageRows.forEach((row) => section.appendChild(row));
+        pagesArea.appendChild(section);
+      });
+      pageCount = pages.length;
+      if (current > pageCount - 1) current = 0;
+    };
+
+    // Rotate pages on a fixed interval with progress dots at the bottom of
+    // the board: the active dot's ring fills over the interval (regenerating
+    // the dots restarts the CSS animation). Inactive pages stay in the DOM
+    // (display: none) so their prediction islands keep updating while
+    // hidden.
+    const show = (index: number): void => {
+      const pageEls =
+        pagesArea.querySelectorAll<HTMLElement>("[data-screen-page]");
+      pageEls.forEach((page, i) =>
+        page.classList.toggle("hidden", i !== index),
+      );
+      if (dotsNav && pageCount > 1) {
+        dotsNav.innerHTML = Array.from(pageEls, (_, i) =>
+          i === index ? activeDot : inactiveDot,
+        ).join("");
+      }
+    };
+
+    const startRotation = (): void => {
+      window.clearInterval(rotateTimer);
+      if (pageCount > 1) {
+        rotateTimer = window.setInterval(() => {
+          current = (current + 1) % pageCount;
+          show(current);
+        }, layout.intervalMs);
+      } else if (dotsNav) {
+        dotsNav.innerHTML = "";
+      }
+    };
+
+    const applyLayout = (): void => {
+      repack();
+      show(current);
+      startRotation();
+    };
+
+    applyLayout();
+
+    // Re-split when the window (or its browser chrome) changes size —
+    // debounced since resize fires continuously during a drag.
+    let resizeTimer: number | undefined;
+    window.addEventListener("resize", () => {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(applyLayout, 150);
+    });
+  }
 </script>
 
 <Layout screen={true} title={`Metro Screen Display — ${signId}`}>
-  {
-    allRoutes.length === 0 ? (
-      <p>No routes found for the requested stops.</p>
-    ) : (
-      <div class="">
-        {allRoutes.map((route) => {
-          const agencySettings = getAgencySettings(route.agencyId);
-          return (
-            <div class="grid grid-cols-12 gap-4 border-b-4 border-gray-900">
-              <div
-                class="col-span-2 py-4 pl-4"
-                style={
-                  agencySettings?.color
-                    ? `background-color: ${agencySettings.color};`
-                    : undefined
-                }
+  <div
+    id="screen-viewport"
+    class="pointer-events-none h-dvh w-full overflow-hidden"
+  >
+    <div
+      id="screen-board"
+      class="flex h-full w-full flex-col overflow-hidden bg-black"
+    >
+      {
+        fixedItems.length > 0 && (
+          <div data-screen-fixed class="flex-none">
+            {fixedItems.map((item) => (
+              <ScreenItem item={item} />
+            ))}
+          </div>
+        )
+      }
+      <div data-screen-pages class="min-h-0 flex-1">
+        {
+          pageCount === 0 ? (
+            <p>No routes configured for this sign.</p>
+          ) : (
+            pages.map((page, pageIndex) => (
+              <section
+                data-screen-page={pageIndex}
+                class:list={["h-full", { hidden: pageIndex > 0 }]}
               >
-                {agencySettings?.logoFile && (
-                  <img
-                    src={`/agency-logos/${agencySettings.logoFile}`}
-                    alt=""
-                    class="margin-x-auto h-full py-5"
-                  />
-                )}
-              </div>{" "}
-              <div class="col-span-7 flex items-center justify-start py-4">
-                <RouteBadge
-                  routeId={route.routeId}
-                  routeType={route.routeType}
-                  name={route.routeShortName}
-                  color={route.routeColor}
-                  textColor={route.routeTextColor}
-                  size="xl"
-                />
-                <div class="ml-5 overflow-hidden">
-                  <div class="mt-7 text-left text-4xl text-nowrap">
-                    {route.headsigns[0].replace(" Station", "")}
-                  </div>
-                  <div class="h-7 text-xl text-nowrap">
-                    {route.headsigns.length > 1 && (
-                      <>
-                        {" "}
-                        {route.headsigns
-                          .slice(1)
-                          .map((h) => h.replace(" Station", ""))
-                          .join(", ")}
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-              <div class="col-span-3 flex items-center justify-end py-4 pr-4 text-right text-4xl">
-                <RoutePrediction
-                  routeId={route.routeId}
-                  directionId={route.directionId}
-                  client:load
-                />
-              </div>
-            </div>
-          );
-        })}
+                {page.map((item) => (
+                  <ScreenItem item={item} />
+                ))}
+              </section>
+            ))
+          )
+        }
       </div>
-    )
-  }
+      <nav
+        data-screen-dots
+        class="flex flex-none items-center justify-center gap-2"
+        style={`height: ${SCREEN_ROW_HEIGHTS.dotsBar}px`}
+        aria-label="Sign pages"
+      >
+      </nav>
+    </div>
+  </div>
 </Layout>
+
+<style is:global>
+  /* Sign boards render in DIN Pro instead of the site-wide Atkinson
+     Hyperlegible — the faces are declared in `src/styles/din.css`, imported
+     by this page only. Scoped to the board so everything else (including all
+     other pages) keeps the default font. */
+  #screen-board {
+    font-family: "DIN Pro", ui-sans-serif, system-ui, sans-serif;
+  }
+
+  /* Optical badge centering: DIN Pro's inflated hhea metrics (ascent 1.041em
+     / descent 0.237em, cap height 0.712em) push the baseline down inside the
+     flex-centered badge, so letters sit ~1.7px below the circle's optical
+     center at the xl badge's 36px font. padding-bottom lifts the centered
+     line box by half its value, and it's em-based so it scales with badge
+     size — the border-box badge height keeps the circle geometry identical.
+     Scoped to signs: the rest of the site keeps Atkinson, which centers fine.
+     Tune: each 0.01em ≈ ±0.18px of lift at 36px. */
+  #screen-board .screen-route-badge {
+    padding-bottom: 0.092em; /* (ascent − descent − cap) of DIN Pro */
+  }
+
+  /* Progress ring around the active pagination dot — animated over one
+     page-flip interval by the page script (which builds the dots markup). */
+  @keyframes screen-page-progress {
+    from {
+      stroke-dashoffset: var(--screen-ring-circumference, 69.1);
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+</style>
