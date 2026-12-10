@@ -73,18 +73,6 @@
       },
       {
         "component": "route-stop",
-        "routeId": "40",
-        "stopId": "652",
-        "directionId": 0
-      },
-      {
-        "component": "route-stop",
-        "routeId": "40",
-        "stopId": "683",
-        "directionId": 1
-      },
-      {
-        "component": "route-stop",
         "routeId": "70",
         "stopId": "3103",
         "directionId": 0
