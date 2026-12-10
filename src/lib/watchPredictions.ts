@@ -48,12 +48,18 @@ function computeFromTime(predictions: RoutePredictions[]): RoutePredictions[] {
     .filter((route) => route.destinations.length > 0);
 }
 
-async function getPredictions(stopIds: string[], adjustmentInterval: number) {
+async function getPredictions(
+  stopIds: string[],
+  adjustmentInterval: number,
+  limit?: number,
+) {
   if (adjustmentIntervalId) {
     clearInterval(adjustmentIntervalId);
   }
   // Start the fetch immediately so it runs in parallel with hydration.
-  const fetchPromise = fetch(`/api/predictions?stopId=${stopIds.join(",")}`);
+  const params = new URLSearchParams({ stopId: stopIds.join(",") });
+  if (limit !== undefined) params.set("limit", String(limit));
+  const fetchPromise = fetch(`/api/predictions?${params}`);
   // Wait for the app to hydrate before writing to any stores
   await hydrationGate;
   // Only show the loading state on the first request (when not yet succeeded).
@@ -83,11 +89,32 @@ function adjustPredictions() {
   routePredictions.set(computeFromTime(routePredictions.get()));
 }
 
+/**
+ * Polls `/api/predictions` for the given stop IDs and keeps the shared
+ * predictions store counting down between polls.
+ *
+ * @param stopIds - GTFS stop IDs to request predictions for (for parent
+ *   stations, the child platform IDs).
+ * @param pollInterval - How often to re-fetch predictions from the server.
+ * @param adjustmentInterval - How often to recompute `min`/`sec` from the
+ *   absolute `time` timestamps between polls.
+ * @param limit - Optional per-route-per-direction-per-stop prediction cap,
+ *   forwarded as the API's `limit` query parameter. Screen signs pin 3
+ *   because their fixed-width rows only fit three countdowns; the API
+ *   default is 5.
+ */
 export default async function watchPredictions(
   stopIds: string[],
   pollInterval: number = 60000,
   adjustmentInterval: number = 1000,
+  limit?: number,
 ) {
-  getPredictions(stopIds, adjustmentInterval);
-  return setInterval(getPredictions, pollInterval, stopIds, adjustmentInterval);
+  getPredictions(stopIds, adjustmentInterval, limit);
+  return setInterval(
+    getPredictions,
+    pollInterval,
+    stopIds,
+    adjustmentInterval,
+    limit,
+  );
 }

@@ -278,7 +278,9 @@ const pageCount = pages.length;
   } from "../../lib/screenLayout";
 
   const stopIds = getData("screen-stop-ids") as string[];
-  watchPredictions(stopIds);
+  // Pin the prediction cap to 3: the fixed-width route rows only fit
+  // three countdowns, while the API defaults to 5 (Swiftly parity).
+  watchPredictions(stopIds, 60000, 1000, 3);
 
   const layout = getData("screen-layout") as {
     intervalMs: number;
