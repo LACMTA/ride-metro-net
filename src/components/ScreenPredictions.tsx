@@ -62,5 +62,15 @@ export default function RoutePrediction({
     return <p>No predictions available</p>;
   }
 
-  return <>{predictions.map((pred) => pred.min).join(", ")} min</>;
+  // `min` floors to whole minutes, so 0 means the arrival is less than a
+  // minute away (arrivals inside the 30s grace window floor to 0 too) —
+  // signs display that as "<1" rather than a bare "0".
+  return (
+    <>
+      {predictions
+        .map((pred) => (pred.min === 0 ? "<1" : String(pred.min)))
+        .join(", ")}{" "}
+      min
+    </>
+  );
 }
