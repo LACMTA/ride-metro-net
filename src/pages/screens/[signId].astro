@@ -271,6 +271,7 @@ const pageCount = pages.length;
 <script>
   import { getData } from "../../lib/getData";
   import watchPredictions from "../../lib/watchPredictions";
+  import { serverInstanceId } from "../../lib/routePredictionsStore";
   import {
     packIntoPages,
     SCREEN_ROW_HEIGHTS,
@@ -281,6 +282,41 @@ const pageCount = pages.length;
   // Pin the prediction cap to 3: the fixed-width route rows only fit
   // three countdowns, while the API defaults to 5 (Swiftly parity).
   watchPredictions(stopIds, 60000, 1000, 3);
+
+  // Remote refresh: every predictions poll reports which server process is
+  // answering (X-Server-Id). When it changes mid-session — a new deploy or
+  // a server restart — reload the page so this sign picks up fresh HTML/JS
+  // without anyone visiting it. The first value seen during this page load
+  // is the baseline; after a reload the page re-learns the current value
+  // and stays put. The cooldown (persisted across reloads in
+  // sessionStorage) guards against a reload loop if the reported identity
+  // ever flaps.
+  const SERVER_RELOAD_COOLDOWN_MS = 120_000;
+  const SERVER_RELOAD_AT_KEY = "screen-server-reload-at";
+  let firstSeenServerInstanceId: string | null = null;
+  serverInstanceId.subscribe((instanceId) => {
+    if (instanceId === null) return;
+    if (firstSeenServerInstanceId === null) {
+      firstSeenServerInstanceId = instanceId;
+      return;
+    }
+    if (instanceId === firstSeenServerInstanceId) return;
+    let lastReloadAt = 0;
+    try {
+      const storedAt = Number(sessionStorage.getItem(SERVER_RELOAD_AT_KEY));
+      if (!Number.isNaN(storedAt)) lastReloadAt = storedAt;
+    } catch {
+      // Storage unavailable (e.g. strict privacy mode): reload without
+      // the cooldown.
+    }
+    if (Date.now() - lastReloadAt < SERVER_RELOAD_COOLDOWN_MS) return;
+    try {
+      sessionStorage.setItem(SERVER_RELOAD_AT_KEY, String(Date.now()));
+    } catch {
+      // Ignore: worst case the cooldown can't persist across the reload.
+    }
+    window.location.reload();
+  });
 
   const layout = getData("screen-layout") as {
     intervalMs: number;

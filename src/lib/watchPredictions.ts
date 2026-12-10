@@ -2,6 +2,7 @@ import type { RoutePredictions } from "../pages/api/predictions";
 import {
   routePredictions,
   predictionsRequestStatus,
+  serverInstanceId,
 } from "./routePredictionsStore";
 import { hydrationGate } from "./hydrationGate";
 
@@ -70,6 +71,12 @@ async function getPredictions(
     const res = await fetchPromise;
     if (!res.ok) {
       throw new Error(await res.text());
+    }
+    // Surface which server process answered so long-running screens can
+    // detect a deploy/restart and force a page reload (see serverInstanceId).
+    const instanceId = res.headers.get("x-server-id");
+    if (instanceId) {
+      serverInstanceId.set(instanceId);
     }
     const data = (await res.json()) as RoutePredictions[];
     console.log("Received predictions:", data);

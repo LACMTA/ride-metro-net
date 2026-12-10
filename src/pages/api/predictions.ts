@@ -1,5 +1,6 @@
 export const prerender = false;
 
+import { randomUUID } from "node:crypto";
 import { getGtfsDb } from "../../lib/gtfsConfig";
 import { prodCacheHeader } from "../../lib/prodCacheHeader";
 
@@ -21,6 +22,16 @@ const PREDICTION_EXPIRY_GRACE_SECONDS = 30;
  * three countdowns).
  */
 const DEFAULT_PREDICTIONS_LIMIT = 5;
+
+/**
+ * Identity of the server process answering this request — generated once
+ * per Node process, so every deploy or service restart produces a new
+ * value. Sent as the `X-Server-Id` response header: long-running screen
+ * sign pages remember which identity they first saw during a page load and
+ * force a page reload when it changes, remotely refreshing signs after a
+ * deploy or restart without anyone visiting them.
+ */
+const SERVER_INSTANCE_ID = randomUUID();
 
 export type RoutePredictions = {
   destinations: {
@@ -317,6 +328,10 @@ export async function GET(context: import("astro").APIContext) {
       // as the poller ingests new GTFS-RT snapshots — 10s bounds the added
       // staleness in production while keeping the cache benefit.
       "Cache-Control": prodCacheHeader(10, 10),
+      // Which server process answered — screen sign pages force a reload
+      // when it changes (a deploy or restart happened). See
+      // SERVER_INSTANCE_ID above.
+      "X-Server-Id": SERVER_INSTANCE_ID,
     },
   });
 }

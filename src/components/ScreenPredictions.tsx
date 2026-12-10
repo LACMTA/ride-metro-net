@@ -38,7 +38,11 @@ export default function RoutePrediction({
   );
 
   if ($predictionsRequestStatus === "loading") {
-    return <>Loading predictions...</>;
+    // Neutral placeholder: signs reload themselves (remotely on a deploy or
+    // server restart, and on a periodic hard refresh), and a brief ellipsis
+    // reads as a beat between countdowns rather than a visible "loading"
+    // flash each time they do.
+    return <>…</>;
   }
 
   if ($predictionsRequestStatus === "error" || !routePred) {
