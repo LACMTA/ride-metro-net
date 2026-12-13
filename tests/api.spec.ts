@@ -10,7 +10,7 @@ test.describe("API endpoints", () => {
   test.describe("GET /api/predictions", () => {
     test("returns predictions for a valid bus stop", async ({ request }) => {
       const res = await request.get("/api/predictions", {
-        params: { stopId: "11010", agency: "lametro" },
+        params: { stopId: "11010" },
       });
 
       expect(res.status()).toBe(200);
@@ -30,7 +30,7 @@ test.describe("API endpoints", () => {
     test("returns predictions for a rail child stop", async ({ request }) => {
       // 80214 is a child stop of Union Station (80214S)
       const res = await request.get("/api/predictions", {
-        params: { stopId: "80214", agency: "lametro-rail" },
+        params: { stopId: "80214" },
       });
 
       expect(res.status()).toBe(200);
@@ -40,7 +40,7 @@ test.describe("API endpoints", () => {
 
     test("supports comma-separated stop IDs", async ({ request }) => {
       const res = await request.get("/api/predictions", {
-        params: { stopId: "80214,80409", agency: "lametro-rail" },
+        params: { stopId: "80214,80409" },
       });
 
       expect(res.status()).toBe(200);
@@ -49,19 +49,28 @@ test.describe("API endpoints", () => {
     });
 
     test("returns 400 when stopId is missing", async ({ request }) => {
-      const res = await request.get("/api/predictions", {
-        params: { agency: "lametro" },
-      });
+      const res = await request.get("/api/predictions");
 
       expect(res.status()).toBe(400);
     });
 
-    test("returns 400 when agency is missing", async ({ request }) => {
+    test("reports the serving process identity header", async ({ request }) => {
+      // X-Server-Id lets screen sign pages detect a deploy or server
+      // restart and force a page reload (see src/pages/screens/[signId].astro).
+      // It just needs to exist and stay stable for the life of the process.
       const res = await request.get("/api/predictions", {
         params: { stopId: "11010" },
       });
 
-      expect(res.status()).toBe(400);
+      expect(res.status()).toBe(200);
+      const serverId = res.headers()["x-server-id"];
+      expect(serverId).toBeTruthy();
+
+      // Stable within the process — two requests must agree.
+      const res2 = await request.get("/api/predictions", {
+        params: { stopId: "11010" },
+      });
+      expect(res2.headers()["x-server-id"]).toBe(serverId);
     });
   });
 
