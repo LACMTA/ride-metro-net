@@ -16,8 +16,11 @@ export const gtfsConfig: Config = {
   // node-gtfs defaults this to 0, which makes every realtime row's
   // expiration_timestamp equal to its created_timestamp — i.e. born expired.
   // Give realtime rows a real TTL so `expiration_timestamp > now` filters work.
-  // We poll every minute, so 10 minutes is a comfortable buffer.
-  gtfsRealtimeExpirationSeconds: 600,
+  // We poll every 30 seconds, so 3 minutes is a comfortable buffer (six
+  // missed polls) — and it bounds how long a trip that has dropped out of
+  // the realtime feed keeps serving its last-known prediction (previously
+  // up to 10 minutes).
+  gtfsRealtimeExpirationSeconds: 180,
   // `import.meta.env` is undefined when this module is loaded outside Vite's
   // transform context (e.g. during the Astro integration's startup GTFS import),
   // so fall back to `process.env.NODE_ENV` for the dev-mode check.

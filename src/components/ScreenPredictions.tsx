@@ -38,7 +38,11 @@ export default function RoutePrediction({
   );
 
   if ($predictionsRequestStatus === "loading") {
-    return <>Loading predictions...</>;
+    // Neutral placeholder: signs reload themselves (remotely on a deploy or
+    // server restart, and on a periodic hard refresh), and a brief ellipsis
+    // reads as a beat between countdowns rather than a visible "loading"
+    // flash each time they do.
+    return <>…</>;
   }
 
   if ($predictionsRequestStatus === "error" || !routePred) {
@@ -62,5 +66,15 @@ export default function RoutePrediction({
     return <p>No predictions available</p>;
   }
 
-  return <>{predictions.map((pred) => pred.min).join(", ")} min</>;
+  // `min` floors to whole minutes, so 0 means the arrival is less than a
+  // minute away (arrivals inside the 30s grace window floor to 0 too) —
+  // signs display that as "<1" rather than a bare "0".
+  return (
+    <>
+      {predictions
+        .map((pred) => (pred.min === 0 ? "<1" : String(pred.min)))
+        .join(", ")}{" "}
+      min
+    </>
+  );
 }

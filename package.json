@@ -6,6 +6,7 @@
     "dev": "astro dev",
     "build": "astro build",
     "import-gtfs": "npx tsx --env-file=.env scripts/import-gtfs.ts",
+    "compare-predictions": "npx tsx --env-file=.env scripts/compare-swiftly-predictions.ts",
     "test": "npm run build && npx playwright test",
     "astro": "astro",
     "start": "tsx start.mjs"
@@ -29,6 +30,7 @@
     "npm": "^11.6.4",
     "react": "^18.0.0",
     "react-dom": "^18.0.0",
+    "tailwind-merge": "^3.6.0",
     "tailwindcss": "^4.1.18",
     "ts-case-convert": "^2.1.0",
     "tsx": "^4.22.4",

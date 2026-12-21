@@ -1,23 +1,37 @@
 export const prerender = false;
 
+import { randomUUID } from "node:crypto";
 import { getGtfsDb } from "../../lib/gtfsConfig";
 import { prodCacheHeader } from "../../lib/prodCacheHeader";
 
 /**
- * Grace period (in seconds) after a predicted arrival/departure time has
- * passed before the prediction is excluded from API responses. This prevents
- * stale "0 minute" predictions from lingering in the UI between polls.
- * Tune this value to adjust how long arrivals remain visible after their
- * predicted time.
+ * Grace period (in seconds) after a predicted boarding time (departure when
+ * the feed provides one, else arrival) has passed before the prediction is
+ * excluded from API responses. This prevents stale "0 minute" predictions
+ * from lingering in the UI between polls. Tune this value to adjust how
+ * long arrivals remain visible after their predicted time.
  */
 const PREDICTION_EXPIRY_GRACE_SECONDS = 30;
 
 /**
  * Default maximum number of predictions to return per route per direction
  * per stop. The soonest arrivals across all headsigns in a direction at one
- * stop are kept. Callers may override via the `limit` query parameter.
+ * stop are kept. Matches Swiftly's own predictions API, which returns up to
+ * five per direction; callers may override via the `limit` query parameter
+ * (screen signs pin a smaller limit since their fixed-width rows only fit
+ * three countdowns).
  */
-const DEFAULT_PREDICTIONS_LIMIT = 3;
+const DEFAULT_PREDICTIONS_LIMIT = 5;
+
+/**
+ * Identity of the server process answering this request — generated once
+ * per Node process, so every deploy or service restart produces a new
+ * value. Sent as the `X-Server-Id` response header: long-running screen
+ * sign pages remember which identity they first saw during a page load and
+ * force a page reload when it changes, remotely refreshing signs after a
+ * deploy or restart without anyone visiting them.
+ */
+const SERVER_INSTANCE_ID = randomUUID();
 
 export type RoutePredictions = {
   destinations: {
@@ -55,7 +69,12 @@ export type RoutePredictions = {
 export type Prediction = {
   min: number;
   sec: number;
-  /** Absolute Unix epoch seconds of the predicted arrival. */
+  /**
+   * Absolute Unix epoch seconds of the predicted *boarding* time — the
+   * GTFS-RT departure timestamp when the feed provides one (matching
+   * Swiftly's prediction products, which display departures at stops with
+   * scheduled dwell), else the arrival timestamp.
+   */
   time: number;
   tripId: string;
   vehicleId: string;
@@ -78,10 +97,18 @@ interface PredictionRow {
 
 /**
  * GET /api/predictions
+ *
+ * Predictions report the departure timestamp when the realtime feed
+ * provides one (the time riders can board — matching Swiftly's own
+ * prediction products, which display departures at stops with scheduled
+ * dwell) and the arrival timestamp otherwise. Preferencing arrival made
+ * dwelled vehicles display several minutes earlier than Swiftly.
+ *
  * @param {string} stopId - Comma-separated list of stop IDs to fetch predictions for.
  *   For parent stations, pass the child stop IDs. Results are aggregated into a single array.
  * @param {number} [limit] - Maximum number of predictions to return per route per direction per stop.
- *   The soonest arrivals across all headsigns in a direction at one stop are kept. Defaults to 3.
+ *   The soonest arrivals across all headsigns in a direction at one stop are kept. Defaults to 5,
+ *   matching Swiftly's predictions API (screen signs pin 3 — their fixed-width rows fit three).
  * @returns {RoutePredictions[]} Aggregated array of predictions across all requested stops.
  *   Destinations are grouped per direction + raw headsign per stop (never merged
  *   across stops), so each arrival is attributable to its exact stop — and
@@ -131,9 +158,13 @@ export async function GET(context: import("astro").APIContext) {
         WHERE stu.stop_id IN (${placeholders})
           AND stu.expiration_timestamp > unixepoch()
           AND (stu.arrival_timestamp IS NOT NULL OR stu.departure_timestamp IS NOT NULL)
-          -- Exclude predictions whose arrival/departure time has passed by more
-          -- than the grace period, preventing stale "0 minute" predictions.
-          AND CAST(COALESCE(stu.arrival_timestamp, stu.departure_timestamp) AS INTEGER) > unixepoch() - ${PREDICTION_EXPIRY_GRACE_SECONDS}
+          -- Exclude predictions whose boarding time has passed by more than
+          -- the grace period, preventing stale "0 minute" predictions. The
+          -- boarding time prefers the departure timestamp: at stops with
+          -- scheduled dwell (timepoints, layovers) Swiftly's prediction
+          -- products display the departure, and a vehicle that has arrived
+          -- but is still dwelling must stay visible until it leaves.
+          AND CAST(COALESCE(stu.departure_timestamp, stu.arrival_timestamp) AS INTEGER) > unixepoch() - ${PREDICTION_EXPIRY_GRACE_SECONDS}
       )
       SELECT
         stu.stop_id,
@@ -160,7 +191,7 @@ export async function GET(context: import("astro").APIContext) {
         ON st.trip_id = stu.trip_id
         AND st.stop_sequence = stu.stop_sequence
       WHERE stu._dedupe_rank = 1
-      ORDER BY CAST(COALESCE(stu.arrival_timestamp, stu.departure_timestamp) AS INTEGER)
+      ORDER BY CAST(COALESCE(stu.departure_timestamp, stu.arrival_timestamp) AS INTEGER)
     `,
     )
     .all(...stopIds) as PredictionRow[];
@@ -178,12 +209,15 @@ export async function GET(context: import("astro").APIContext) {
   const byRoute = new Map<string, RoutePredictions>();
 
   for (const row of rows) {
-    const arrivalTs = row.arrival_timestamp
-      ? Number(row.arrival_timestamp)
-      : row.departure_timestamp
-        ? Number(row.departure_timestamp)
+    // Boarding time: prefer the departure timestamp (see the endpoint doc
+    // above) so vehicles dwelling at a timepoint count down to their
+    // departure — matching Swiftly — rather than their earlier arrival.
+    const boardTs = row.departure_timestamp
+      ? Number(row.departure_timestamp)
+      : row.arrival_timestamp
+        ? Number(row.arrival_timestamp)
         : null;
-    if (arrivalTs === null) continue;
+    if (boardTs === null) continue;
 
     // Strip "Route Name - " prefix from headsign
     // e.g. "Metro A Line - Pomona Station" → "Pomona Station".
@@ -227,9 +261,9 @@ export async function GET(context: import("astro").APIContext) {
       routePred.destinations.push(dest);
     }
 
-    const sec = arrivalTs - nowSec;
+    const sec = boardTs - nowSec;
     dest.predictions.push({
-      time: arrivalTs,
+      time: boardTs,
       sec: Math.max(0, sec),
       min: Math.max(0, Math.floor(sec / 60)),
       tripId: row.trip_id ?? "",
@@ -289,7 +323,15 @@ export async function GET(context: import("astro").APIContext) {
   return new Response(JSON.stringify([...byRoute.values()]), {
     headers: {
       "Content-Type": "application/json",
-      "Cache-Control": prodCacheHeader(50, 50),
+      // Keep the cache TTL short: countdowns are recomputed client-side
+      // from absolute timestamps, but the prediction *values* only refresh
+      // as the poller ingests new GTFS-RT snapshots — 10s bounds the added
+      // staleness in production while keeping the cache benefit.
+      "Cache-Control": prodCacheHeader(10, 10),
+      // Which server process answered — screen sign pages force a reload
+      // when it changes (a deploy or restart happened). See
+      // SERVER_INSTANCE_ID above.
+      "X-Server-Id": SERVER_INSTANCE_ID,
     },
   });
 }

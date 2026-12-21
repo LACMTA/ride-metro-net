@@ -51,6 +51,15 @@ export const SCREEN_DIMENSIONS_MAX = 16_384;
 export const PAGINATION_INTERVAL_MIN_MS = 1_000;
 export const PAGINATION_INTERVAL_MAX_MS = 600_000;
 
+/**
+ * How often screen sign pages hard-refresh themselves, in seconds — applied
+ * by `Layout.astro` as `<meta http-equiv="refresh">` on screen pages. The
+ * periodic reload resets the page's JS environment (clearing leaks or a
+ * wedged poller) and, being pure HTML, still fires if the page's script
+ * has died.
+ */
+export const SCREEN_HARD_REFRESH_SECONDS = 3 * 60 * 60;
+
 /** One resolved render item on a sign — a section heading or a route card. */
 export type ScreenRenderItem =
   | { type: "header"; text: string }

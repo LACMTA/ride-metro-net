@@ -5,14 +5,19 @@ import { resolve } from "node:path";
 import { gtfsConfig } from "../lib/gtfsConfig";
 
 export function startRealtimePoller(): void {
-  console.log("[gtfs-rt] Scheduling realtime poller (every minute)");
+  console.log("[gtfs-rt] Scheduling realtime poller (every 30 seconds)");
 
-  // Prevent overlapping cron ticks if an update takes longer than 1 minute.
-  // Without this, concurrent updateGtfsRealtime calls compete for SQLite's
-  // single writer lock, causing cascading delays.
+  // Prevent overlapping cron ticks if an update takes longer than the
+  // interval. Without this, concurrent updateGtfsRealtime calls compete
+  // for SQLite's single writer lock, causing cascading delays.
   let isUpdating = false;
 
-  cron.schedule("* * * * *", async () => {
+  // Six-field cron expression (leading seconds field): every 30 seconds.
+  // Swiftly's GTFS-RT feeds are generated fresh per request, so polling
+  // twice a minute halves the worst-case age of served predictions versus
+  // the previous every-minute schedule; the isUpdating guard above skips a
+  // tick whenever an update overruns the interval.
+  cron.schedule("*/30 * * * * *", async () => {
     if (isUpdating) {
       console.log(
         "[gtfs-rt] Previous update still running, skipping this tick",

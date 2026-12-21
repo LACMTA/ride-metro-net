@@ -3,16 +3,27 @@ import AnalyticsBody from "../components/AnalyticsBody.astro";
 import AnalyticsHead from "../components/AnalyticsHead.astro";
 import Footer from "../components/Footer";
 import Header from "../components/Header";
+import SurveyModal from "../components/SurveyModal";
 import SystemWideAlert from "../components/SystemWideAlert";
+import { SCREEN_HARD_REFRESH_SECONDS } from "../lib/screenLayout";
 import "../styles/fonts.css";
 import "../styles/global.css";
 
-const { title, screen = false, fullHeight = false } = Astro.props;
+const {
+  title,
+  screen = false,
+  fullHeight = false,
+  showSurveyModal = true,
+} = Astro.props;
 const includeAnalytics = import.meta.env.PROD && !screen;
 ---
 
 <!doctype html>
-<html lang="en" class={screen ? "overflow-hidden overscroll-none" : undefined}>
+<html
+  lang="en"
+  class={screen ? "overflow-hidden overscroll-none" : undefined}
+  style={screen ? "background-color: #000" : undefined}
+>
   <head>
     <meta charset="UTF-8" />
     <meta
@@ -21,6 +32,21 @@ const includeAnalytics = import.meta.env.PROD && !screen;
         ? "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
         : "width=device-width"}
     />
+    {
+      /* Screen signs are long-running kiosk pages: they hard-refresh every
+         SCREEN_HARD_REFRESH_SECONDS via meta refresh (pure HTML, so it
+         still fires if the page's JS has wedged — resetting leaks and stuck
+         state), and declare a dark color-scheme plus the black html
+         background (set as an inline style on <html> below) so those
+         reloads — and the remote-triggered ones, see the sign page script —
+         are dark-on-dark instead of a white flash between documents. */
+      screen && (
+        <>
+          <meta http-equiv="refresh" content={SCREEN_HARD_REFRESH_SECONDS} />
+          <meta name="color-scheme" content="dark" />
+        </>
+      )
+    }
     {includeAnalytics && <AnalyticsHead />}
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     {
@@ -58,6 +84,7 @@ const includeAnalytics = import.meta.env.PROD && !screen;
     {includeAnalytics && <AnalyticsBody />}
     {!screen && <Header />}
     {!screen && <SystemWideAlert client:load />}
+    {!screen && showSurveyModal && <SurveyModal client:load />}
     {
       fullHeight ? (
         <div class="flex-1 overflow-hidden">

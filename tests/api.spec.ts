@@ -53,6 +53,25 @@ test.describe("API endpoints", () => {
 
       expect(res.status()).toBe(400);
     });
+
+    test("reports the serving process identity header", async ({ request }) => {
+      // X-Server-Id lets screen sign pages detect a deploy or server
+      // restart and force a page reload (see src/pages/screens/[signId].astro).
+      // It just needs to exist and stay stable for the life of the process.
+      const res = await request.get("/api/predictions", {
+        params: { stopId: "11010" },
+      });
+
+      expect(res.status()).toBe(200);
+      const serverId = res.headers()["x-server-id"];
+      expect(serverId).toBeTruthy();
+
+      // Stable within the process — two requests must agree.
+      const res2 = await request.get("/api/predictions", {
+        params: { stopId: "11010" },
+      });
+      expect(res2.headers()["x-server-id"]).toBe(serverId);
+    });
   });
 
   // ─── /api/alerts ────────────────────────────────────────────────────────
