@@ -59,7 +59,7 @@ if (!routeShapes) {
 const lineColor = route.routeColor
   ? `#${route.routeColor}`
   : route.defaultLineColor
-    ? `#${route.defaultLineColor}`
+    ? route.defaultLineColor
     : "#000";
 ---
 
@@ -96,7 +96,12 @@ const lineColor = route.routeColor
 
 <Layout title={title}>
   <main>
-    <PageHeader routes={[route]} title={title} badgeSize="xl" linkBadges={false} />
+    <PageHeader
+      routes={[route]}
+      title={title}
+      badgeSize="xl"
+      linkBadges={false}
+    />
     <section>
       <TabNav
         tabs={[

@@ -9,7 +9,12 @@ import { SCREEN_HARD_REFRESH_SECONDS } from "../lib/screenLayout";
 import "../styles/fonts.css";
 import "../styles/global.css";
 
-const { title, screen = false, showSurveyModal = true } = Astro.props;
+const {
+  title,
+  screen = false,
+  fullHeight = false,
+  showSurveyModal = true,
+} = Astro.props;
 const includeAnalytics = import.meta.env.PROD && !screen;
 ---
 
@@ -72,13 +77,23 @@ const includeAnalytics = import.meta.env.PROD && !screen;
   <body
     class={screen
       ? "h-dvh overflow-hidden overscroll-none touch-none select-none bg-black text-white font-sans"
-      : "font-sans"}
+      : fullHeight
+        ? "font-sans flex flex-col h-dvh overflow-hidden"
+        : "font-sans"}
   >
     {includeAnalytics && <AnalyticsBody />}
     {!screen && <Header />}
     {!screen && <SystemWideAlert client:load />}
     {!screen && showSurveyModal && <SurveyModal client:load />}
-    <slot />
-    {!screen && <Footer />}
+    {
+      fullHeight ? (
+        <div class="flex-1 overflow-hidden">
+          <slot />
+        </div>
+      ) : (
+        <slot />
+      )
+    }
+    {!screen && !fullHeight && <Footer />}
   </body>
 </html>

@@ -216,7 +216,7 @@ function nearestIndex(
  * This is especially important for the split-line mixed-trip fallback, where
  * the full shape covers both sub-lines but only one sub-line's stops are shown.
  */
-function trimCoordinates(
+export function trimCoordinates(
   allCoords: [number, number][],
   stops: RouteStop[],
 ): [number, number][] {
@@ -406,6 +406,27 @@ function getNearbyConnectionsQuery() {
 }
 
 // ---------------------------------------------------------------------------
+// Missing-trips accumulator (module-level)
+// ---------------------------------------------------------------------------
+
+/**
+ * Accumulates missing canonical trip IDs across all `getRouteShapes` calls,
+ * keyed by route ID. This allows the caller (e.g. `getAllRouteShapes`) to
+ * collect missing trips for **every** route before throwing a single combined
+ * error, rather than failing on the first route that has stale config.
+ *
+ * `getRouteShapes` records into this map (and warns in dev); the caller is
+ * responsible for calling {@link throwIfMissingTrips} after processing all
+ * routes to flush the accumulated errors.
+ */
+const _missingTripsByRoute = new Map<string, string[]>();
+
+/** ANSI escape codes for prominent (red, bold) console output. */
+const _RED = "\x1b[31m";
+const _BOLD = "\x1b[1m";
+const _RESET = "\x1b[0m";
+
+// ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
@@ -415,10 +436,14 @@ function getNearbyConnectionsQuery() {
  * database for each trip's shape geometry and ordered stops.
  *
  * @param routeId Numeric route ID prefix (e.g. "801", "720").
+ * @param options When `skipConnections` is `true`, skips the expensive
+ *   connecting-lines and nearby-connections queries. Use for contexts that
+ *   only need shape geometry + stop coordinates (e.g. the system map).
  * @returns GeoJSON FeatureCollection, or `null` if no config exists.
  */
 export default function getRouteShapes(
   routeId: string,
+  options?: { skipConnections?: boolean },
 ): RouteShapesGeoJSON | null {
   const trips = getLineMapTripList(routeId);
   if (!trips || trips.length === 0) {
@@ -442,9 +467,16 @@ export default function getRouteShapes(
   // radius-based nearby-stop query.
   const stopCoords = new Map<string, { lat: number; lon: number }>();
 
+  // Track canonical trip IDs from lineMapTrips.json that are missing from
+  // the database (or have empty shapes). These are data-integrity errors:
+  // the config has gone stale and needs to be regenerated with
+  // `npx tsx scripts/seed-line-map-trips.ts`.
+  const missingTrips: string[] = [];
+
   for (const tripConfig of trips) {
     const tripRow = tripQuery.get(tripConfig.tripId) as TripRow | undefined;
     if (!tripRow || !tripRow.shape_id) {
+      missingTrips.push(tripConfig.tripId);
       continue;
     }
 
@@ -452,6 +484,7 @@ export default function getRouteShapes(
       tripRow.shape_id,
     ) as ShapePointRow[];
     if (shapePoints.length === 0) {
+      missingTrips.push(tripConfig.tripId);
       continue;
     }
 
@@ -512,38 +545,61 @@ export default function getRouteShapes(
     features.push(feature);
   }
 
+  // Record missing canonical trip IDs into the module-level accumulator so
+  // the caller can collect them across ALL routes and throw a single combined
+  // error. In dev, also emit an immediate per-route warning (in red bold) so
+  // developers get instant feedback without waiting for the full loop.
+  if (missingTrips.length > 0) {
+    _missingTripsByRoute.set(routeId, missingTrips);
+
+    if (import.meta.env.DEV) {
+      const detail = `Missing trip(s) for route ${routeId}: ${missingTrips.join(", ")}
+    Manually replace with correct trips in src/data/lineMapTrips.json,
+    Or use npx tsx scripts/seed-line-map-trips.ts [route_ids]
+    to generate a best guess. Do NOT push to production without
+    checking system map and line pages for effected routes.`;
+      console.warn(`${_RED}${_BOLD}[getRouteShapes] ${detail}${_RESET}`);
+    }
+  }
+
   // -----------------------------------------------------------------------
   // Resolve connecting lines: for each parent station, find all other Metro
   // lines that serve any stop under that parent. The current route is then
   // filtered out in JS.
+  //
+  // Skipped when `skipConnections` is set — the system map doesn't need
+  // per-stop connections (it shows lines served in the station popup using
+  // route metadata already collected by the caller).
   // -----------------------------------------------------------------------
-  // Compute agency IDs once and reuse for both connection queries.
-  const agencyIdsJson = JSON.stringify(getAgencyIdsByFlag("buildForWeb"));
+  if (!options?.skipConnections) {
+    // Compute agency IDs once and reuse for both connection queries.
+    const agencyIdsJson = JSON.stringify(getAgencyIdsByFlag("buildForWeb"));
 
-  const connectionsByParent = buildConnectionsMap(
-    getConnectionsQuery(),
-    allParentIds,
-    agencyIdsJson,
-  );
+    const connectionsByParent = buildConnectionsMap(
+      getConnectionsQuery(),
+      allParentIds,
+      agencyIdsJson,
+    );
 
-  // Merge in radius-based nearby-stop connections (lines serving stops
-  // within CONNECTION_RADIUS_METERS of each stop on the route).
-  mergeNearbyConnections(
-    connectionsByParent,
-    getNearbyConnectionsQuery(),
-    stopCoords,
-    agencyIdsJson,
-  );
+    // Merge in radius-based nearby-stop connections (lines serving stops
+    // within CONNECTION_RADIUS_METERS of each stop on the route).
+    mergeNearbyConnections(
+      connectionsByParent,
+      getNearbyConnectionsQuery(),
+      stopCoords,
+      agencyIdsJson,
+    );
 
-  const routeIdPrefix = routeId.split("-")[0];
+    const routeIdPrefix = routeId.split("-")[0];
 
-  for (const feature of features) {
-    for (const stop of feature.properties.stops) {
-      const all = connectionsByParent.get(stop.parentStationId);
-      if (all) {
-        stop.connections = all
-          .filter((c) => c.routeId !== routeIdPrefix)
-          .sort((a, b) => connectionSortKey(a) - connectionSortKey(b));
+    for (const feature of features) {
+      for (const stop of feature.properties.stops) {
+        const all = connectionsByParent.get(stop.parentStationId);
+        if (all) {
+          stop.connections = all
+            .filter((c) => c.routeId !== routeIdPrefix)
+            .sort((a, b) => connectionSortKey(a) - connectionSortKey(b));
+        }
       }
     }
   }
@@ -554,6 +610,43 @@ export default function getRouteShapes(
     isSplitline,
     features,
   };
+}
+
+/**
+ * Checks the module-level missing-trips accumulator and, if any routes have
+ * missing trips, throws a single combined error (in production) or logs a
+ * combined warning (in dev) listing **all** affected routes at once.
+ *
+ * Clears the accumulator regardless of outcome so repeated calls (e.g. across
+ * HMR reloads in dev) don't accumulate stale entries.
+ *
+ * Should be called by the caller of {@link getRouteShapes} after processing
+ * all routes — typically `getAllRouteShapes` after its routes loop.
+ */
+export function throwIfMissingTrips(): void {
+  if (_missingTripsByRoute.size === 0) return;
+
+  const entries = [..._missingTripsByRoute.entries()];
+  _missingTripsByRoute.clear();
+
+  const routeLines = entries
+    .map(([routeId, trips]) => `  • Route ${routeId}: ${trips.join(", ")}`)
+    .join("\n");
+
+  const detail = `Missing trips for ${entries.length} route(s):
+
+${routeLines}
+
+  Manually replace with correct trips in src/data/lineMapTrips.json,
+  Or use npx tsx scripts/seed-line-map-trips.ts [route_ids]
+  to generate a best guess. Do NOT push to production without
+  checking system map and line pages for effected routes.`;
+
+  if (import.meta.env.DEV) {
+    console.warn(`${_RED}${_BOLD}[getRouteShapes] ${detail}${_RESET}`);
+  } else {
+    throw new Error(`[getRouteShapes] ${detail}`);
+  }
 }
 
 /**

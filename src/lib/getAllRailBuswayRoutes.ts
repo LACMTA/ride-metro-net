@@ -1,5 +1,8 @@
 import { getGtfsDb } from "./gtfsConfig";
-import { resolveRouteShortName } from "./routeShortNameOverrides";
+import {
+  resolveRouteShortName,
+  buswayRouteSqlCondition,
+} from "./routeShortNameOverrides";
 import { getAgencyIdsByFlag, getAgencySettings } from "./agencies";
 import type { RouteWithInfo } from "./getRouteById";
 
@@ -45,8 +48,7 @@ export default async function getAllRailBuswayRoutes(): Promise<
       WHERE r.agency_id IN (${placeholders})
         AND (
           r.route_type != 3
-          OR r.route_id LIKE '901%'
-          OR r.route_id LIKE '910%'
+          OR ${buswayRouteSqlCondition("r.route_id", true)}
         )
       ORDER BY r.route_id
       `,
@@ -67,6 +69,7 @@ export default async function getAllRailBuswayRoutes(): Promise<
 
   return unique.map((row) => {
     const prefix = row.route_id.split("-")[0];
+    const agencySettings = getAgencySettings(row.agency_id);
     return {
       routeId: prefix,
       routeShortName: resolveRouteShortName(
@@ -77,7 +80,7 @@ export default async function getAllRailBuswayRoutes(): Promise<
       routeType: row.route_type,
       routeColor: row.route_color,
       routeTextColor: row.route_text_color,
-      defaultLineColor: getAgencySettings(row.agency_id)?.lineColor ?? "",
+      defaultLineColor: agencySettings?.lineColor ?? "",
     };
   });
 }

@@ -21,6 +21,10 @@ export const gtfsConfig: Config = {
   // the realtime feed keeps serving its last-known prediction (previously
   // up to 10 minutes).
   gtfsRealtimeExpirationSeconds: 180,
+  // `import.meta.env` is undefined when this module is loaded outside Vite's
+  // transform context (e.g. during the Astro integration's startup GTFS import),
+  // so fall back to `process.env.NODE_ENV` for the dev-mode check.
+  ignoreErrors: import.meta.env?.DEV ?? process.env.NODE_ENV !== "production",
 };
 
 /**

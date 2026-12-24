@@ -1932,12 +1932,12 @@
   "801": {
     "trips": [
       {
-        "tripId": "64143525",
+        "tripId": "64214381",
         "directionId": 0,
         "serviceType": "core"
       },
       {
-        "tripId": "64143529",
+        "tripId": "64214425",
         "directionId": 1,
         "serviceType": "core"
       }
@@ -1946,12 +1946,12 @@
   "802": {
     "trips": [
       {
-        "tripId": "64187012",
+        "tripId": "64187750",
         "directionId": 0,
         "serviceType": "core"
       },
       {
-        "tripId": "64187016",
+        "tripId": "64187664",
         "directionId": 1,
         "serviceType": "core"
       }
@@ -1974,12 +1974,12 @@
   "804": {
     "trips": [
       {
-        "tripId": "64334586",
+        "tripId": "64424546",
         "directionId": 0,
         "serviceType": "core"
       },
       {
-        "tripId": "64334594",
+        "tripId": "64424549",
         "directionId": 1,
         "serviceType": "core"
       }
@@ -1988,12 +1988,12 @@
   "805": {
     "trips": [
       {
-        "tripId": "64187026",
+        "tripId": "64187581",
         "directionId": 0,
         "serviceType": "core"
       },
       {
-        "tripId": "64187017",
+        "tripId": "64187497",
         "directionId": 1,
         "serviceType": "core"
       }
